@@ -24,15 +24,56 @@ struct AppShellView: View {
                                connection: presentation.connectionService, discovery: presentation.serverDiscovery,
                                deviceName: name)
             case let .library(server):
-                LibraryHomeView(server: server, library: library, playback: playback, appearance: $appearance,
-                                connection: presentation.connectionService, serverDownloadQueue: serverDownloadQueue,
-                                serverDownloads: serverDownloads,
-                                signOut: { try await presentation.connectionService.signOut() })
+                PlayerPanelContainer(playback: playback, library: library, serverDownloads: serverDownloads) {
+                    LibraryHomeView(server: server, library: library, playback: playback, appearance: $appearance,
+                                    connection: presentation.connectionService, serverDownloadQueue: serverDownloadQueue,
+                                    serverDownloads: serverDownloads,
+                                    signOut: { try await presentation.connectionService.signOut() })
+                }
             }
         }
         .downtifyAppearance(appearance, theme: try? DowntifyTheme.decode(Data(themeJSON.utf8)))
         .environment(\.locale, Locale(identifier: language == "system" ? Locale.current.identifier : language))
         .task { presentation.start(); library.start() }
+    }
+}
+
+private struct OpenPlayerPanelKey: EnvironmentKey {
+    static let defaultValue: (() -> Void)? = nil
+}
+
+private extension EnvironmentValues {
+    var openPlayerPanel: (() -> Void)? {
+        get { self[OpenPlayerPanelKey.self] }
+        set { self[OpenPlayerPanelKey.self] = newValue }
+    }
+}
+
+private struct PlayerPanelContainer<Content: View>: View {
+    let playback: PlaybackController
+    let library: LibraryPresentationModel
+    let serverDownloads: ServerDownloadPresentationModel
+    @ViewBuilder let content: () -> Content
+    @State private var showingPlayer = false
+
+    var body: some View {
+        GeometryReader { geometry in
+            let canShowPanel = UIDevice.current.userInterfaceIdiom == .pad && geometry.size.width >= 600
+            HStack(spacing: 0) {
+                content()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .environment(\.openPlayerPanel, canShowPanel ? { showingPlayer = true } : nil)
+                if canShowPanel && showingPlayer {
+                    Divider()
+                    NowPlayingView(playback: playback, library: library, serverDownloads: serverDownloads,
+                                   close: { showingPlayer = false })
+                        .frame(width: min(420, max(280, geometry.size.width * 0.42)))
+                }
+            }
+            .onChange(of: canShowPanel) { _, available in
+                if !available { showingPlayer = false }
+            }
+        }
     }
 }
 
@@ -184,12 +225,15 @@ struct PlaybackDock: View {
     /// Measured height of the visible dock; 0 while it is hidden.
     @Binding var height: CGFloat
     @Environment(\.downtifyPalette) private var palette
+    @Environment(\.openPlayerPanel) private var openPlayerPanel
     @State private var showingNowPlaying = false
 
     var body: some View {
         Group {
             if playback.podcast != nil || playback.queue.current != nil {
-                MiniPlayerView(playback: playback) { showingNowPlaying = true }
+                MiniPlayerView(playback: playback) {
+                    if let openPlayerPanel { openPlayerPanel() } else { showingNowPlaying = true }
+                }
                     .frame(maxWidth: 760)
                     .padding(.horizontal, palette.redesign("player") ? DowntifyStyle.Space.small : DowntifyStyle.Space.regular)
                     .padding(.top, DowntifyStyle.Space.small)
@@ -217,7 +261,8 @@ struct PlaybackDock: View {
             }
         }
         .sheet(isPresented: $showingNowPlaying) {
-            NowPlayingView(playback: playback, library: library, serverDownloads: serverDownloads)
+            NowPlayingView(playback: playback, library: library, serverDownloads: serverDownloads,
+                           close: { showingNowPlaying = false })
                 .presentationDragIndicator(.visible)
         }
     }
@@ -523,13 +568,30 @@ extension EnvironmentValues {
     }
 }
 
+/// Resolves placement from the sheet's available space, including split view and rotation.
+struct NowPlayingLayout {
+    let size: CGSize
+    let isAccessibilitySize: Bool
+
+    var isWide: Bool {
+        !isAccessibilitySize && size.width >= 500
+    }
+
+    func artworkSize(redesigned: Bool) -> CGFloat {
+        let preferred: CGFloat = isWide ? 200 : (isAccessibilitySize ? 172 : (redesigned ? 360 : 240))
+        return max(0, min(preferred, size.width - 2 * DowntifyStyle.Space.regular))
+    }
+}
+
 private struct NowPlayingView: View {
     @ObservedObject var playback: PlaybackController
-    let library: LibraryPresentationModel
-    let serverDownloads: ServerDownloadPresentationModel
+    @ObservedObject var library: LibraryPresentationModel
+    @ObservedObject var serverDownloads: ServerDownloadPresentationModel
+    let close: () -> Void
     @State private var path: [NowPlayingRoute] = []
     @State private var artistChoices: [NowPlayingArtistTarget] = []
     @EnvironmentObject private var collections: LibraryCollectionsModel
+    @EnvironmentObject private var catalog: CatalogPresentationModel
     @EnvironmentObject private var artworkLoader: ArtworkLoader
     @State private var artworkTint: Color?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -538,7 +600,6 @@ private struct NowPlayingView: View {
     @State private var confirmationCount = 0
     @AppStorage("debug.networkOverlay.enabled") private var networkOverlayEnabled = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.downtifyPalette) private var palette
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -581,6 +642,7 @@ private struct NowPlayingView: View {
                 let layout = usesWideLayout
                     ? AnyLayout(HStackLayout(alignment: .center, spacing: DowntifyStyle.Space.large))
                     : AnyLayout(VStackLayout(spacing: DowntifyStyle.Space.large))
+                VStack(spacing: DowntifyStyle.Space.regular) {
                 layout {
                     Group {
                         if let podcast = playback.podcast {
@@ -697,7 +759,7 @@ private struct NowPlayingView: View {
                 .toolbarBackground(palette.background, for: .navigationBar)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { dismiss() }
+                        Button("Done") { close() }
                     }
                 }
             }
@@ -1109,12 +1171,22 @@ private struct NowPlayingView: View {
             busy: collections.mutationBusy)
     }
 
+    private var libraryPresentation: MediaActionPresentation? {
+        guard let song = item?.catalogSong else { return nil }
+        return NowPlayingLibraryPresentation.make(
+            song: song, isInLibrary: actionTrack != nil,
+            externalCatalogAvailable: catalog.externalCatalogAvailable,
+            hasSession: serverDownloads.session != nil,
+            state: serverDownloads.actionState(for: song))
+    }
+
     /// Labeled actions so Like, Add to Playlist and the queue are visible without guessing at icons.
     private var actionRow: some View {
         let like = likePresentation
         let playlist = playlistPresentation
+        let libraryAction = libraryPresentation
         var explanations: [String] = []
-        for explanation in [like.explanation, playlist.explanation].compactMap({ $0 }) where !explanations.contains(explanation) {
+        for explanation in [like.explanation, playlist.explanation, libraryAction?.explanation].compactMap({ $0 }) where !explanations.contains(explanation) {
             explanations.append(explanation)
         }
         return VStack(spacing: DowntifyStyle.Space.small) {
@@ -1144,6 +1216,17 @@ private struct NowPlayingView: View {
                 }
                 .accessibilityHint("Open queue")
                 .accessibilityIdentifier("player.queue")
+            }
+            if let libraryAction, let song = item?.catalogSong {
+                NowPlayingActionButton(title: libraryAction.title,
+                                       systemImage: libraryAction.systemImage ?? "hourglass") {
+                    guard item?.catalogSong?.id == song.id, libraryPresentation?.isEnabled == true else { return }
+                    Task { await serverDownloads.request(song: song) }
+                }
+                .disabled(!libraryAction.isEnabled)
+                .accessibilityLabel(Text(verbatim: libraryAction.accessibilityLabel))
+                .accessibilityHint(Text(verbatim: libraryAction.explanation ?? ""))
+                .accessibilityIdentifier("player.addToLibrary")
             }
             if !explanations.isEmpty {
                 Text(verbatim: explanations.joined(separator: " · "))
