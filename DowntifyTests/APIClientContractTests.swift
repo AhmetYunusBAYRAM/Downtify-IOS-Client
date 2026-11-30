@@ -92,6 +92,57 @@ final class APIClientContractTests: XCTestCase {
         XCTAssertNotNil(loader.lastRequest)
     }
 
+    /// Issue #103: user-hosted servers on a public hostname over plain HTTP (for example through an
+    /// OpenZiti tunnel) must not be refused by App Transport Security. NSAllowsLocalNetworking only
+    /// exempts IP addresses and .local names, and its presence makes iOS ignore NSAllowsArbitraryLoads.
+    func testAppTransportSecurityAllowsUserHostedHTTPServers() throws {
+        let ats = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "NSAppTransportSecurity") as? [String: Any])
+        XCTAssertEqual(ats["NSAllowsArbitraryLoads"] as? Bool, true)
+        XCTAssertNil(ats["NSAllowsLocalNetworking"], "NSAllowsLocalNetworking disables NSAllowsArbitraryLoads")
+    }
+
+    func testAppTransportSecurityBlockHasItsOwnError() async throws {
+        let address = try ServerAddress("http://downtify.example.com")
+        let request = URLRequest(url: address.url(for: "/api/server/info"))
+        for preserves in [false, true] {
+            let client = APIClient(session: ThrowingLoader(error: URLError(.appTransportSecurityRequiresSecureConnection)),
+                                   allowsInsecureRequests: true, preservesTransportErrors: preserves)
+            do {
+                _ = try await client.send(request, to: address)
+                XCTFail("Expected the ATS block to surface")
+            } catch let error as APIError {
+                XCTAssertEqual(error, .insecureConnectionBlocked)
+            }
+        }
+    }
+
+    /// Issue #103 follow-up: an HTTPS server with a self-signed or privately issued certificate must not
+    /// surface as the generic "Could not reach this server".
+    func testTLSFailuresHaveTheirOwnErrors() async throws {
+        let address = try ServerAddress("https://downtify.example.com")
+        let request = URLRequest(url: address.url(for: "/api/server/info"))
+        let cases: [(URLError.Code, APIError)] = [
+            (.serverCertificateUntrusted, .untrustedCertificate),
+            (.serverCertificateHasUnknownRoot, .untrustedCertificate),
+            (.serverCertificateHasBadDate, .untrustedCertificate),
+            (.serverCertificateNotYetValid, .untrustedCertificate),
+            (.secureConnectionFailed, .secureConnectionFailed),
+        ]
+        for (code, expected) in cases {
+            for preserves in [false, true] {
+                let client = APIClient(session: ThrowingLoader(error: URLError(code)), preservesTransportErrors: preserves)
+                do {
+                    _ = try await client.send(request, to: address)
+                    XCTFail("Expected \(code.rawValue) to surface")
+                } catch let error as APIError {
+                    XCTAssertEqual(error, expected, "URLError \(code.rawValue)")
+                }
+            }
+        }
+        XCTAssertEqual(PlaybackFailure.from(APIError.untrustedCertificate), .insecureAddress)
+        XCTAssertNil(APIError.tlsFailure(.timedOut))
+    }
+
     func testLyricsFetchRequiresCapabilityAndUsesAuthenticatedV1Route() async throws {
         let info = #"{"product":"Downtify","api_version":1,"server_id":"srv","capabilities":{"lyrics":true}}"#
         let loader = SequenceLoader(bodies: [info, #"{"synced":"[00:01.00]Line","plain":"Line"}"#])
@@ -623,4 +674,9 @@ private final class DelayedServerInfoLoader: HTTPDataLoading {
     }
 
     func finishServerInfo() { continuation?.resume() }
+}
+
+private struct ThrowingLoader: HTTPDataLoading {
+    let error: Error
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) { throw error }
 }

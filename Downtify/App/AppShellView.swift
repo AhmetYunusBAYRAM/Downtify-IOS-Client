@@ -601,7 +601,6 @@ private struct NowPlayingView: View {
     @AppStorage("debug.networkOverlay.enabled") private var networkOverlayEnabled = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.downtifyPalette) private var palette
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @State private var showingQueue = false
     @State private var showingEqualizer = false
@@ -626,10 +625,6 @@ private struct NowPlayingView: View {
     private var upNext: UpNextSummary? { UpNextSummary(queue: playback.queue) }
     private var activelyPlaying: Bool { playback.phase == .playing || playback.phase == .buffering || playback.phase == .loading }
 
-    private var usesWideLayout: Bool {
-        horizontalSizeClass == .regular && !dynamicTypeSize.isAccessibilitySize
-    }
-
     /// The redesigned player: cover-tinted backdrop, chevron header, inline heart and icon-only actions.
     private var redesign: Bool { palette.redesign("player") }
 
@@ -638,9 +633,10 @@ private struct NowPlayingView: View {
             ZStack(alignment: .topTrailing) {
             GeometryReader { geometry in
             ScrollView {
-                let imageSize = redesign ? redesignArtworkSize(for: geometry.size.width) : artworkSize
-                let layout = usesWideLayout
-                    ? AnyLayout(HStackLayout(alignment: .center, spacing: DowntifyStyle.Space.large))
+                let placement = NowPlayingLayout(size: geometry.size, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
+                let imageSize = redesign ? redesignArtworkSize(placement) : placement.artworkSize(redesigned: false)
+                let layout = placement.isWide
+                    ? AnyLayout(HStackLayout(alignment: redesign ? .center : .top, spacing: DowntifyStyle.Space.large))
                     : AnyLayout(VStackLayout(spacing: DowntifyStyle.Space.large))
                 VStack(spacing: DowntifyStyle.Space.regular) {
                 layout {
@@ -668,12 +664,7 @@ private struct NowPlayingView: View {
                         timeline
                         transportControls
                         if playback.podcast == nil {
-                            if redesign { redesignActionRow } else {
-                                actionRow
-                                queueControls
-                            }
-                            upNextCard
-                            if track != nil { lyricsSection }
+                            if redesign { redesignActionRow } else { actionRow }
                         } else {
                             if playback.podcastProgressSaveFailed {
                                 Text("Could not save playback progress to the server.")
@@ -690,7 +681,16 @@ private struct NowPlayingView: View {
                             }
                         }
                     }
-                    .frame(maxWidth: redesign && !usesWideLayout ? 520 : 400)
+                    .frame(maxWidth: redesign && !placement.isWide ? 520 : 400)
+                }
+                if playback.podcast == nil {
+                    VStack(spacing: DowntifyStyle.Space.regular) {
+                        if !redesign { queueControls }
+                        upNextCard
+                        if track != nil { lyricsSection }
+                    }
+                    .frame(maxWidth: redesign && !placement.isWide ? 520 : 600)
+                }
                 }
                 .padding(.horizontal, redesign ? DowntifyStyle.Space.large : DowntifyStyle.Space.regular)
                 .padding(.top, redesign ? 0 : DowntifyStyle.Space.regular)
@@ -718,7 +718,7 @@ private struct NowPlayingView: View {
             .toolbar {
                 if redesign {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button { dismiss() } label: {
+                        Button { close() } label: {
                             Image(systemName: "chevron.down").font(.body.weight(.semibold))
                         }
                         .accessibilityLabel("Done")
@@ -740,7 +740,7 @@ private struct NowPlayingView: View {
                     ToolbarItem(placement: .topBarTrailing) { moreMenu }
                 } else {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { dismiss() }
+                        Button("Done") { close() }
                     }
                 }
             }
@@ -1416,16 +1416,11 @@ private struct NowPlayingView: View {
         }
     }
 
-    private var artworkSize: CGFloat {
-        if usesWideLayout { return 200 }
-        return dynamicTypeSize.isAccessibilitySize ? 172 : 240
-    }
-
     /// The cover fills the width (up to 420 pt) on phones; fixed beside the controls on wide layouts.
-    private func redesignArtworkSize(for width: CGFloat) -> CGFloat {
-        if usesWideLayout { return 300 }
-        let available = max(160, width - DowntifyStyle.Space.large * 2)
-        return dynamicTypeSize.isAccessibilitySize ? min(available, 200) : min(available, 420)
+    private func redesignArtworkSize(_ placement: NowPlayingLayout) -> CGFloat {
+        if placement.isWide { return 300 }
+        let available = max(160, placement.size.width - DowntifyStyle.Space.large * 2)
+        return placement.isAccessibilitySize ? min(available, 200) : min(available, 420)
     }
 
     private var lyricsSection: some View {

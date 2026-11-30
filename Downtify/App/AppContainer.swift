@@ -105,7 +105,7 @@ struct AppContainer {
         }
         offlineDownloads.verifySession = verifyPlaybackSession
         artworkLoader.savedCovers = offlineDownloads
-        let serverDownloadQueue = ServerDownloadQueue(verifySession: verifyPlaybackSession)
+        let serverDownloadQueue = ServerDownloadQueue(transport: environment.transport, verifySession: verifyPlaybackSession)
         self.serverDownloadQueue = serverDownloadQueue
         let serverDownloads = ServerDownloadPresentationModel(queue: serverDownloadQueue, sessionUpdates: sessionUpdates)
         self.serverDownloads = serverDownloads

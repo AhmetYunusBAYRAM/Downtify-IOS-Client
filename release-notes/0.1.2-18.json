@@ -1,0 +1,5 @@
+[
+  "Connect to your own server over HTTP using any hostname, not only IP addresses and .local names",
+  "If your server's HTTPS certificate isn't trusted, the app now tells you why and how to trust it",
+  "Thank you to the testers who reported and verified these server connection fixes"
+]

@@ -4,6 +4,27 @@ Historical record of Downtify iOS releases (version 0.1.2), newest first. Each b
 
 Builds 0.1.2-7 and earlier predate the curated release notes; their entries are reconstructed from git history.
 
+## 0.1.2 (18) — 2026-11-30
+
+Release notes:
+- Connect to your own server over HTTP using any hostname, not only IP addresses and .local names
+- If your server's HTTPS certificate isn't trusted, the app now tells you why and how to trust it
+- Thank you to the testers who reported and verified these server connection fixes
+
+Changes:
+- Allow HTTP to user-hosted servers on any hostname: App Transport Security previously blocked http:// servers on normal hostnames (NSURLErrorDomain -1022) before any request was sent, so sign-in showed "Could not reach this server". HTTP still needs your consent before credentials are sent, and a blocked insecure connection now has its own message (#103, #109)
+- Explain HTTPS failures: an untrusted, self-signed, expired or not-yet-valid certificate shows how to install and fully trust its certificate authority, and a failed secure connection suggests checking the port or using http:// (#103, #114)
+- Contract tests for the App Transport Security settings and the new connection errors (#103)
+
+Released from #119.
+
+Contributors:
+- Michael Moskie (@michaelmoskie)
+
+Testers:
+- michivonah (@michivonah): reported #103 and confirmed builds 16 and 17 sign in over HTTP with a hostname, by pairing code and QR code
+- kinkshaming (@kinkshaming): verified #103 behind their own reverse proxy, found that self-hosted HTTPS still failed, and confirmed the certificate guidance in build 17
+
 ## 0.1.2 (15) — 2026-11-26
 
 Release notes:
