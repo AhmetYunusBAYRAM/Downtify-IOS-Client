@@ -19,8 +19,7 @@ struct SettingsView: View {
     private let languages: [(String, String)] = [
         ("system", "System default"), ("bg", "Български"), ("en", "English"),
         ("fr", "Français"), ("el", "Ελληνικά"), ("hu", "Magyar"),
-        ("pt-BR", "Português (Brasil)"), ("es", "Español"), ("tr", "Türkçe"),
-        ("de", "Deutsch")
+        ("pt-BR", "Português (Brasil)"), ("es", "Español"), ("tr", "Türkçe")
     ]
 
     var body: some View {
